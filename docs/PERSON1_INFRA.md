@@ -1,0 +1,86 @@
+# الشخص 1: Cloud و Infrastructure
+
+ملاحظات تقنية لما تم إعداده، كمرجع للفريق. ليست نص التقرير.
+
+## 1. المنصة
+
+| البند | القيمة |
+|---|---|
+| المنصة | Databricks Free Edition (تعمل فوق AWS، منطقة us-east-2) |
+| رابط الـ workspace | https://dbc-ac8329d1-bdad.cloud.databricks.com |
+| نوع الحوسبة | Serverless (بيئة serverless رقم 4، تدعم Spark MLlib عبر Spark Connect) |
+| سبب الاختيار | GCP رفض البطاقة المسبقة الدفع، وAzure for Students محدود بـ 4 vCPU ولا يدعم HDInsight |
+
+ملاحظة: بيئة serverless رقم 2 **لا تسمح** باستخدام `pyspark.ml` (خطأ `Py4JSecurityException`). استخدموا البيئة رقم 4 في كل الـ jobs.
+
+## 2. التخزين السحابي (Cloud Storage)
+
+Unity Catalog volumes، والتخزين الفعلي على Amazon S3:
+
+| المسار | الاستخدام |
+|---|---|
+| `/Volumes/workspace/spark_project/uploads` | ملفات الـ dataset التي يرفعها المستخدم |
+| `/Volumes/workspace/spark_project/results` | نتائج الـ Spark jobs |
+| `/Volumes/workspace/spark_project/scripts` | ملفات مساعدة |
+
+أكواد الـ jobs (ملفات `.py`) توضع في `/Workspace/Users/<email>/spark_project/` وليس في volume، لأن serverless jobs لا تقرأ ملف كود من volume.
+
+## 3. الصلاحيات
+
+- `account users` (كل عضو يُضاف للـ workspace): `USE_CATALOG`، و`USE_SCHEMA`، و`READ_VOLUME`، و`WRITE_VOLUME`، و`SELECT`، و`MODIFY`، و`CREATE_TABLE` على schema المشروع فقط.
+- الـ service principal الخاص بالتطبيق: نفس صلاحيات القراءة والكتابة على schema المشروع فقط (مبدأ أقل صلاحية).
+- إضافة زميل: `infra\add_teammate.ps1 -Email <email>`
+
+## 4. النشر (Deployment)
+
+| البند | القيمة |
+|---|---|
+| الخدمة | Databricks Apps |
+| اسم التطبيق | `spark-service` |
+| الرابط | https://spark-service-7474655524259377.aws.databricksapps.com |
+| فحص الحالة | `/health` يعرض محتوى `uploads` و`results` |
+| إعادة النشر | `infra\deploy_app.ps1` (يرفع مجلد `app/` وينشره) |
+
+الموجود حالياً في `app/` تطبيق Flask مبدئي هدفه إثبات أن النشر والوصول للتخزين يعملان. الشخص 3 يستبدله بالواجهة الحقيقية مع الإبقاء على `app.yaml`، ثم يشغّل `deploy_app.ps1`.
+
+## 5. تجارب الأداء (Performance Evaluation)
+
+**القيد:** Databricks Free Edition من نوع serverless، فلا يمكن تحديد عدد الـ workers مباشرة. أقرب إعداد متاح (والملف يسمح بهذا مع التوثيق) هو **تحديد درجة التوازي (parallelism)** عند n = 1 و2 و4 و8:
+
+- تُكتب نسخة من البيانات فيها **n ملفات بالضبط** (`repartition(n)`).
+- `spark.sql.files.maxPartitionBytes = 4GB`، فلا يُقسَم أي ملف، وكل مرحلة قراءة فيها n مهام.
+- `spark.sql.shuffle.partitions = n`، فكل مرحلة shuffle فيها n مهام.
+- النتيجة: في أي مرحلة لا يعمل أكثر من n مهام بالتوازي، وهذا يعادل n من الـ cores أو الـ workers.
+- `spark.sql.adaptive.enabled` غير مسموح تغييره على serverless، ويُذكر هذا كقيد.
+
+**التشغيل:**
+
+```powershell
+.\perf\run_benchmark.ps1 -Source <جدول_الـdataset> -Fraction 1.0 -Label final
+```
+
+هذا الأمر يشغّل job على Databricks فيه مهمتان:
+1. `benchmark_job.py`: كل مهمة × كل n × 3 مرات، والأزمنة تُحفظ في الجدول `workspace.spark_project.perf_timings` وفي `results/perf/timings.csv`.
+2. `analyze.py`: يحسب الوسيط (median) والمتوسط والانحراف المعياري، والـ Speedup = T₁/Tₙ، والـ Efficiency = Speedup/n، ثم يرسم `performance.png`.
+
+بعدها تُنزَّل الملفات `timings.csv` و`summary.csv` و`performance.png` إلى مجلد `perf/`.
+
+**المهام الحالية في السكربت:** `aggregation` (groupBy مع sum وavg وcount) و`kmeans` (MLlib، k=4). هذه مؤقتة، تُستبدل بمهمتين من مهام الشخص 2 بعد جاهزيتها، وذلك بتعديل القاموس `TASKS` في `benchmark_job.py`. المهام يجب أن تنتهي بـ action (مثل `write.format("noop")` أو `fit`) حتى يُقاس التنفيذ الفعلي.
+
+### نتائج التشغيل الأول (12/12/2026)
+
+Dataset: عينة 20% من `samples.tpch.lineitem`. ثلاث مرات لكل إعداد، والقيم بالثواني (الوسيط):
+
+| المهمة | n=1 | n=2 | n=4 | n=8 | Speedup عند 8 | Efficiency عند 8 |
+|---|---|---|---|---|---|---|
+| kmeans | 28.03 | 16.30 | 10.04 | 7.98 | 3.51 | 0.44 |
+| aggregation | 0.67 | 0.52 | 0.46 | 0.45 | 1.49 | 0.19 |
+
+الرسم في `perf/performance.png`. مهمة KMeans تتوسع بشكل جيد لأنها كثيفة الحساب (10 تكرارات على البيانات). أما الـ aggregation فزمنها أقل من ثانية، فيطغى عليها overhead الجدولة وبدء المهام، ولذلك الـ speedup فيها ضعيف. هذه نتائج أولية فقط، والنهائية تكون على dataset المشروع.
+
+## 6. ما بقي
+
+- [ ] اختيار الـ dataset النهائي (قرار جماعي)، ثم رفعه وإعادة تشغيل التجارب عليه.
+- [ ] استبدال المهمتين المؤقتتين بمهام الشخص 2.
+- [x] إضافة الزملاء للـ workspace (13/12/2026)، مع صلاحية CAN_MANAGE على مجلد `spark_project` وعلى التطبيق.
+- [ ] (اختياري) cluster حقيقي بعدد workers ثابت، عبر بطاقة Debit لـ GCP (المشروع `spark-cloud-80044` موجود) أو رصيد من الدكتور.
