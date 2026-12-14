@@ -17,8 +17,8 @@ OUTPUT_TABLE = f"{SCHEMA}.perf_timings"
 OUTPUT_CSV = "/Volumes/workspace/spark_project/results/perf/timings.csv"
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--source", default="samples.tpch.lineitem")
-parser.add_argument("--fraction", type=float, default=0.2)
+parser.add_argument("--source", default="workspace.spark_project.online_retail")
+parser.add_argument("--fraction", type=float, default=1.0)
 parser.add_argument("--workers", default="1,2,4,8")
 parser.add_argument("--repeats", type=int, default=3)
 parser.add_argument("--label", default="test")
@@ -38,26 +38,34 @@ def try_conf(key, value):
 try_conf("spark.sql.files.maxPartitionBytes", str(4 * 1024**3))
 try_conf("spark.sql.adaptive.enabled", "false")
 
-FEATURES = ["l_quantity", "l_extendedprice", "l_discount", "l_tax"]
+FEATURES = ["Quantity", "Price", "Revenue"]
 
 
 def aggregation_task(df):
-    result = df.groupBy("l_returnflag", "l_linestatus", "l_shipmode").agg(
-        F.sum("l_extendedprice").alias("revenue"),
-        F.avg("l_discount").alias("avg_discount"),
-        F.count("*").alias("orders"),
+    """Time aggregation: monthly revenue, orders and customers per country."""
+    result = (
+        df.withColumn("Month", F.date_trunc("month", "InvoiceDate"))
+        .groupBy("Country", "Month")
+        .agg(
+            F.sum("Revenue").alias("revenue"),
+            F.countDistinct("Invoice").alias("orders"),
+            F.countDistinct("Customer_ID").alias("customers"),
+        )
     )
     result.write.format("noop").mode("overwrite").save()
 
 
 def kmeans_task(df):
-    features = VectorAssembler(inputCols=FEATURES, outputCol="features").transform(df)
+    clean = df.where((F.col("Quantity") > 0) & (F.col("Price") > 0))
+    features = VectorAssembler(inputCols=FEATURES, outputCol="features").transform(clean)
     KMeans(k=4, seed=1, maxIter=10).fit(features)
 
 
 TASKS = {"aggregation": aggregation_task, "kmeans": kmeans_task}
 
-base = spark.read.table(args.source).sample(fraction=args.fraction, seed=42)
+base = spark.read.table(args.source).withColumn("Revenue", F.col("Quantity") * F.col("Price"))
+if args.fraction < 1.0:
+    base = base.sample(fraction=args.fraction, seed=42)
 rows = []
 for n in [int(x) for x in args.workers.split(",")]:
     table = f"{SCHEMA}.perf_input_{n}"

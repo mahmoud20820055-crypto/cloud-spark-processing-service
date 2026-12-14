@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Source = "samples.tpch.lineitem",
-    [double]$Fraction = 0.2,
+    [string]$Source = "workspace.spark_project.online_retail",
+    [double]$Fraction = 1.0,
     [string]$Label = "test"
 )
 $ErrorActionPreference = "Continue"
@@ -33,4 +33,5 @@ if ($LASTEXITCODE -ne 0) { throw "Benchmark job failed; open Jobs & Pipelines > 
 foreach ($file in "timings.csv", "summary.csv", "performance.png") {
     & $cli fs cp "dbfs:$volumeDir/$file" "$here\$file" --overwrite
 }
-Import-Csv "$here\summary.csv" | Format-Table
+Get-Content "$here\summary.csv"
+
