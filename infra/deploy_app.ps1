@@ -8,6 +8,13 @@ $appName = "spark-service"
 $remote = "/Workspace/Users/mahmoud20820055@gmail.com/spark_project/app"
 $local = Join-Path (Split-Path $PSScriptRoot -Parent) "app"
 
+# Free Edition stops app compute after a while; deploying needs it running.
+$state = (& $cli apps get $appName --output json | ConvertFrom-Json).compute_status.state
+if ($state -ne "ACTIVE") {
+    Write-Host "app compute is $state, starting it (takes a few minutes)..."
+    & $cli apps start $appName --timeout 20m | Out-Null
+}
+
 & $cli workspace import-dir $local $remote --overwrite
 $result = & $cli apps deploy $appName --source-code-path $remote --timeout 20m --output json | ConvertFrom-Json
 $app = & $cli apps get $appName --output json | ConvertFrom-Json

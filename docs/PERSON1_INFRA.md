@@ -41,6 +41,9 @@ Unity Catalog volumes، والتخزين الفعلي على Amazon S3:
 | فحص الحالة | `/health` يعرض محتوى `uploads` و`results` |
 | إعادة النشر | `infra\deploy_app.ps1` (يرفع مجلد `app/` وينشره) |
 
+- صلاحيات التطبيق: `CAN_RUN` على مجلد `spark_project`، حتى يقدر يشغّل السكربتات كـ jobs. المسار `/selftest` يتحقق من هذا، فهو يشغّل `smoke_test.py` من داخل التطبيق.
+- Free Edition توقف الـ compute الخاص بالتطبيق تلقائياً بعد فترة، فيظهر "App Not Available". السكربت `deploy_app.ps1` يعيد تشغيله، ويمكن تشغيله يدوياً بالأمر `databricks apps start spark-service`. **شغّلوه قبل العرض والتسليم.**
+
 الموجود حالياً في `app/` تطبيق Flask مبدئي هدفه إثبات أن النشر والوصول للتخزين يعملان. الشخص 3 يستبدله بالواجهة الحقيقية مع الإبقاء على `app.yaml`، ثم يشغّل `deploy_app.ps1`.
 
 ## 5. تجارب الأداء (Performance Evaluation)
