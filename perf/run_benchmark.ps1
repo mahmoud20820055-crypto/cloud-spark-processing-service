@@ -1,7 +1,8 @@
 ﻿param(
-    [string]$Source = "workspace.spark_project.online_retail",
+    [string]$Source = "/Volumes/workspace/spark_project/results/prepared_data",
     [double]$Fraction = 1.0,
-    [string]$Label = "test"
+    [string]$Label = "test",
+    [int]$Scale = 1
 )
 $ErrorActionPreference = "Continue"
 $here = $PSScriptRoot
@@ -16,7 +17,7 @@ $volumeDir = "/Volumes/workspace/spark_project/results/perf"
 & $cli workspace import "$remoteDir/analyze.py" --file "$here\analyze.py" --format AUTO --overwrite
 & $cli fs mkdir "dbfs:$volumeDir"
 
-$benchParams = @("--source", $Source, "--fraction", "$Fraction", "--label", $Label) | ConvertTo-Json -Compress
+$benchParams = @("--source", $Source, "--fraction", "$Fraction", "--label", $Label, "--scale", "$Scale") | ConvertTo-Json -Compress
 $analyzeParams = @("$volumeDir/timings.csv", "--label", $Label) | ConvertTo-Json -Compress
 $job = @"
 {"run_name":"perf-$Label","tasks":[
@@ -34,4 +35,7 @@ foreach ($file in "timings.csv", "summary.csv", "performance.png") {
     & $cli fs cp "dbfs:$volumeDir/$file" "$here\$file" --overwrite
 }
 Get-Content "$here\summary.csv"
+
+
+
 

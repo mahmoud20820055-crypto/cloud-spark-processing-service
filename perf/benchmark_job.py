@@ -1,27 +1,36 @@
 """Runs on Databricks. Times two Spark tasks at parallelism 1, 2, 4, 8, three times each.
 
+The tasks are Person 2's own functions, imported from spark_project/spark/:
+  kmeans_task(df)    in kmeans_job.py    (RFM customer segmentation, ends with fit)
+  fpgrowth_task(df)  in fpgrowth_job.py  (market-basket rules, ends with fit)
+
 Databricks Free Edition is serverless, so the worker count cannot be set directly.
 Parallelism is capped instead: each input copy has exactly n files, files are never
 split, and shuffles use n partitions, so at most n tasks run at once in every stage.
 """
 import argparse
+import sys
 import time
 
-from pyspark.ml.clustering import KMeans
-from pyspark.ml.feature import VectorAssembler
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+
+SPARK_CODE = "/Workspace/Users/mahmoud20820055@gmail.com/spark_project/spark"
+sys.path.append(SPARK_CODE)
+from fpgrowth_job import fpgrowth_task  # noqa: E402
+from kmeans_job import kmeans_task  # noqa: E402
 
 SCHEMA = "workspace.spark_project"
 OUTPUT_TABLE = f"{SCHEMA}.perf_timings"
 OUTPUT_CSV = "/Volumes/workspace/spark_project/results/perf/timings.csv"
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--source", default="workspace.spark_project.online_retail")
+parser.add_argument("--source", default="/Volumes/workspace/spark_project/results/prepared_data")
 parser.add_argument("--fraction", type=float, default=1.0)
 parser.add_argument("--workers", default="1,2,4,8")
 parser.add_argument("--repeats", type=int, default=3)
 parser.add_argument("--label", default="test")
+parser.add_argument("--scale", type=int, default=1)
 args = parser.parse_args()
 
 spark = SparkSession.builder.getOrCreate()
@@ -35,37 +44,40 @@ def try_conf(key, value):
         print(f"conf {key}={value}: not allowed on serverless ({type(error).__name__})")
 
 
+def read_source(source):
+    if source.startswith("/"):
+        return spark.read.parquet(source)
+    return spark.read.table(source)
+
+
+def run_kmeans(df):
+    kmeans_task(df, k=4)
+
+
+def run_fpgrowth(df):
+    model = fpgrowth_task(df, min_support=0.02, min_confidence=0.4)
+    model.freqItemsets.count()  # make sure the itemsets are really computed
+
+
+TASKS = {"kmeans": run_kmeans, "fpgrowth": run_fpgrowth}
+
 try_conf("spark.sql.files.maxPartitionBytes", str(4 * 1024**3))
 try_conf("spark.sql.adaptive.enabled", "false")
 
-FEATURES = ["Quantity", "Price", "Revenue"]
-
-
-def aggregation_task(df):
-    """Time aggregation: monthly revenue, orders and customers per country."""
-    result = (
-        df.withColumn("Month", F.date_trunc("month", "InvoiceDate"))
-        .groupBy("Country", "Month")
-        .agg(
-            F.sum("Revenue").alias("revenue"),
-            F.countDistinct("Invoice").alias("orders"),
-            F.countDistinct("Customer_ID").alias("customers"),
-        )
-    )
-    result.write.format("noop").mode("overwrite").save()
-
-
-def kmeans_task(df):
-    clean = df.where((F.col("Quantity") > 0) & (F.col("Price") > 0))
-    features = VectorAssembler(inputCols=FEATURES, outputCol="features").transform(clean)
-    KMeans(k=4, seed=1, maxIter=10).fit(features)
-
-
-TASKS = {"aggregation": aggregation_task, "kmeans": kmeans_task}
-
-base = spark.read.table(args.source).withColumn("Revenue", F.col("Quantity") * F.col("Price"))
+base = read_source(args.source)
 if args.fraction < 1.0:
     base = base.sample(fraction=args.fraction, seed=42)
+if args.scale > 1:
+    # Scale-up: N copies with distinct invoice and customer IDs, so the grouped data
+    # (customers for K-Means, baskets for FP-Growth) also grows N times.
+    original = base
+    for copy in range(1, args.scale):
+        base = base.unionByName(
+            original.withColumn("Invoice", F.concat(F.col("Invoice"), F.lit(f"_{copy}")))
+            .withColumn("Customer_ID", F.col("Customer_ID") + F.lit(copy * 1_000_000))
+        )
+print(f"source {args.source}: {base.count():,} rows")
+
 rows = []
 for n in [int(x) for x in args.workers.split(",")]:
     table = f"{SCHEMA}.perf_input_{n}"
