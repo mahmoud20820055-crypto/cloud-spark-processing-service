@@ -66,7 +66,6 @@ def main():
     out = a.output.rstrip("/") + "/kmeans"
 
     pred = kmeans_task(prepare(read_input(spark, a.input)), k=a.k)
-    pred.cache()
 
     silhouette = ClusteringEvaluator(featuresCol="features").evaluate(pred)
 
