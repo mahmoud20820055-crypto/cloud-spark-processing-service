@@ -24,12 +24,19 @@ FEATURES = ["recency", "frequency", "monetary", "n_products", "tenure"]
 
 
 def read_input(spark, path):
-    if path.lower().endswith(".csv"):
+    p = path.lower()
+    if p.endswith(".csv"):
         df = spark.read.csv(path, header=True, inferSchema=True)
+    elif p.endswith(".json") or p.endswith(".jsonl"):
+        df = spark.read.json(path)                       # one JSON object per line
+        if "_corrupt_record" in df.columns:              # whole-file JSON (an array)
+            df = spark.read.option("multiLine", True).json(path)
     else:
         df = spark.read.parquet(path)
-    for c in df.columns:
+    for c in df.columns:                      # "Customer ID" -> "Customer_ID"
         df = df.withColumnRenamed(c, c.replace(" ", "_"))
+    if "InvoiceDate" in df.columns:           # dates may arrive as text (JSON/CSV)
+        df = df.withColumn("InvoiceDate", F.col("InvoiceDate").cast("timestamp"))
     return df
 
 
@@ -63,11 +70,12 @@ def build_dataset(df, cutoff):
 def supervised_task(df, cutoff="2011-06-30", seed=42):
     """df = prepared DataFrame. Ends with fit(). Returns
     (model, auc, accuracy, n_train, n_test)."""
-    d = VectorAssembler(inputCols=FEATURES, outputCol="raw") \
+    data = VectorAssembler(inputCols=FEATURES, outputCol="raw") \
         .transform(build_dataset(df, cutoff))
-    d = StandardScaler(inputCol="raw", outputCol="features",
-                       withMean=True, withStd=True).fit(d).transform(d)
-    train, test = d.randomSplit([0.8, 0.2], seed=seed)
+    train, test = data.randomSplit([0.8, 0.2], seed=seed)      # split first
+    scaler = StandardScaler(inputCol="raw", outputCol="features",
+                            withMean=True, withStd=True).fit(train)  # train only
+    train, test = scaler.transform(train), scaler.transform(test)
     model = LogisticRegression(featuresCol="features", labelCol="label",
                                maxIter=20).fit(train)
     pred = model.transform(test)

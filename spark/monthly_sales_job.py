@@ -14,12 +14,19 @@ from pyspark.sql import SparkSession, functions as F
 
 
 def read_input(spark, path):
-    if path.lower().endswith(".csv"):
+    p = path.lower()
+    if p.endswith(".csv"):
         df = spark.read.csv(path, header=True, inferSchema=True)
+    elif p.endswith(".json") or p.endswith(".jsonl"):
+        df = spark.read.json(path)                       # one JSON object per line
+        if "_corrupt_record" in df.columns:              # whole-file JSON (an array)
+            df = spark.read.option("multiLine", True).json(path)
     else:
         df = spark.read.parquet(path)
-    for c in df.columns:
+    for c in df.columns:                      # "Customer ID" -> "Customer_ID"
         df = df.withColumnRenamed(c, c.replace(" ", "_"))
+    if "InvoiceDate" in df.columns:           # dates may arrive as text (JSON/CSV)
+        df = df.withColumn("InvoiceDate", F.col("InvoiceDate").cast("timestamp"))
     return df
 
 
