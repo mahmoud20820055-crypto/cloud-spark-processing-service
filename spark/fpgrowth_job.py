@@ -17,8 +17,12 @@ from pyspark.ml.fpm import FPGrowth
 
 def read_input(spark, path):
     if path.lower().endswith(".csv"):
-        return spark.read.csv(path, header=True, inferSchema=True)
-    return spark.read.parquet(path)
+        df = spark.read.csv(path, header=True, inferSchema=True)
+    else:
+        df = spark.read.parquet(path)
+    for c in df.columns:                      # "Customer ID" -> "Customer_ID"
+        df = df.withColumnRenamed(c, c.replace(" ", "_"))
+    return df
 
 
 def prepare(df):
