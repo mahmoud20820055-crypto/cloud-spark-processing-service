@@ -18,30 +18,38 @@ LAST_UPLOAD_META = f"{UPLOADS}/_last_upload.json"
 
 ALLOWED_EXTENSIONS = {"csv", "json", "parquet"}
 
+# Full dataset, too large to upload through the browser
+DEFAULT_DATASET = "online_retail_ii/online_retail_ii.csv"
+
 JOBS = {
     "smoke_test": {
         "label": "Smoke Test (smoke_test.py)",
         "path": f"{WORKSPACE_BASE}/smoke_test.py",
     },
     "prepare_data": {
-        "label": "Prepare Data (prepare_data.py)",
-        "path": f"{WORKSPACE_BASE}/prepare_data.py",
+        "label": "Prepare Data (prepare_job.py)",
+        "path": f"{WORKSPACE_BASE}/spark/prepare_job.py",
+        "needs_dataset": True,
     },
     "monthly_sales": {
-        "label": "Monthly Sales (monthly_sales.py)",
-        "path": f"{WORKSPACE_BASE}/monthly_sales.py",
+        "label": "Monthly Sales (monthly_sales_job.py)",
+        "path": f"{WORKSPACE_BASE}/spark/monthly_sales_job.py",
+        "needs_dataset": True,
     },
     "kmeans": {
-        "label": "K-Means Clustering (kmeans.py)",
-        "path": f"{WORKSPACE_BASE}/kmeans.py",
+        "label": "K-Means Clustering (kmeans_job.py)",
+        "path": f"{WORKSPACE_BASE}/spark/kmeans_job.py",
+        "needs_dataset": True,
     },
     "fpgrowth": {
-        "label": "FP-Growth Rules (fpgrowth.py)",
-        "path": f"{WORKSPACE_BASE}/fpgrowth.py",
+        "label": "FP-Growth Rules (fpgrowth_job.py)",
+        "path": f"{WORKSPACE_BASE}/spark/fpgrowth_job.py",
+        "needs_dataset": True,
     },
     "supervised": {
-        "label": "Supervised ML (supervised.py)",
-        "path": f"{WORKSPACE_BASE}/supervised.py",
+        "label": "Supervised ML (supervised_job.py)",
+        "path": f"{WORKSPACE_BASE}/spark/supervised_job.py",
+        "needs_dataset": True,
     },
 }
 
@@ -182,6 +190,12 @@ HTML_TEMPLATE = """
           <option value="{{ key }}" {% if key == selected_job %}selected{% endif %}>{{ meta.label }}</option>
         {% endfor %}
       </select>
+      <label for="dataset_name">Dataset:</label>
+      <select name="dataset_name" id="dataset_name">
+        {% for d in datasets %}
+          <option value="{{ d }}" {% if d == selected_dataset %}selected{% endif %}>{{ d }}</option>
+        {% endfor %}
+      </select>
       <button type="submit">Run Spark Job</button>
     </form>
 
@@ -192,6 +206,11 @@ HTML_TEMPLATE = """
         <strong>Start (UTC):</strong> <span id="job-start">{{ active_job.start_time }}</span><br>
         <strong>End (UTC):</strong> <span id="job-end">{{ active_job.end_time or '-' }}</span><br>
         <strong>Error:</strong> <span id="job-error">{{ active_job.error_message or 'None' }}</span>
+        {% if active_job.output %}
+          <br><strong>Dataset:</strong> {{ active_job.dataset }}
+          <br><strong>Results:</strong> <a href="{{ url_for('index', view=active_job.output) }}">{{ active_job.output }}</a>
+          (available when the job is completed)
+        {% endif %}
       </div>
     {% endif %}
   </div>
@@ -212,8 +231,7 @@ HTML_TEMPLATE = """
               <tr>
                 <td>{{ r }}</td>
                 <td>
-                  <a href="{{ url_for('index', view=r) }}">Preview</a> |
-                  <a href="{{ url_for('download_result', filename=r) }}">Download</a>
+                  <a href="{{ url_for('index', view=r) }}">Open</a>
                 </td>
               </tr>
             {% endif %}
@@ -231,6 +249,15 @@ HTML_TEMPLATE = """
           Subfolders:
           {% for d in preview_dirs %}
             <a href="{{ url_for('index', view=preview_name, sub=(sub_path ~ '/' ~ d).strip('/')) }}">{{ d }}</a>
+            {% if not loop.last %} | {% endif %}
+          {% endfor %}
+        </p>
+      {% endif %}
+      {% if preview_files %}
+        <p>
+          Download:
+          {% for f in preview_files %}
+            <a href="{{ url_for('download_result', filename=(preview_name ~ '/' ~ sub_path).strip('/') ~ '/' ~ f) }}">{{ f }}</a>
             {% if not loop.last %} | {% endif %}
           {% endfor %}
         </p>
@@ -293,6 +320,8 @@ HISTORY_TEMPLATE = """
           <tr>
             <th>Run ID</th>
             <th>Job</th>
+            <th>Dataset</th>
+            <th>Results</th>
             <th>Status</th>
             <th>Start (UTC)</th>
             <th>End (UTC)</th>
@@ -304,6 +333,8 @@ HISTORY_TEMPLATE = """
             <tr>
               <td>{{ item.run_id }}</td>
               <td>{{ item.job_label }}</td>
+              <td>{{ item.dataset or '-' }}</td>
+              <td>{% if item.output %}<a href="{{ url_for('index', view=item.output) }}">{{ item.output }}</a>{% else %}-{% endif %}</td>
               <td><span class="badge">{{ item.status }}</span></td>
               <td>{{ item.start_time }}</td>
               <td>{{ item.end_time or '-' }}</td>
@@ -344,6 +375,11 @@ def allowed_file(filename):
 def list_volume(path):
     w = WorkspaceClient()
     return [entry.name for entry in w.files.list_directory_contents(path)]
+
+
+def list_datasets(uploads):
+    files = [f for f in uploads if not f.startswith("_") and allowed_file(f)]
+    return [DEFAULT_DATASET] + sorted(files)
 
 
 def read_json_volume(path, default):
@@ -455,6 +491,7 @@ def index():
     selected_job = request.args.get("job", "smoke_test")
     preview_content = ""
     preview_dirs = []
+    preview_files = []
 
     try:
         uploads = list_volume(UPLOADS)
@@ -498,6 +535,8 @@ def index():
                     lines.append(f"[{kind}] {entry.name}{size}")
                     if entry.is_directory:
                         preview_dirs.append(entry.name)
+                    elif not entry.name.startswith("_"):
+                        preview_files.append(entry.name)
 
                 sample_file = next(
                     (
@@ -527,12 +566,15 @@ def index():
         jobs=JOBS,
         selected_job=selected_job,
         dataset_info=dataset_info,
+        datasets=list_datasets(uploads),
+        selected_dataset=request.args.get("dataset") or (dataset_info or {}).get("name") or DEFAULT_DATASET,
         active_job=active_job,
         message=message,
         is_error=is_error,
         preview_name=view_file,
         sub_path=sub_path,
         preview_dirs=preview_dirs,
+        preview_files=preview_files,
         preview_content=preview_content,
     )
 
@@ -573,13 +615,25 @@ def run_job():
 
     w = WorkspaceClient()
     start_ts = now_utc()
+    dataset = None
+    output = None
+    parameters = []
+    if job_meta.get("needs_dataset"):
+        dataset = request.form.get("dataset_name", DEFAULT_DATASET)
+        if dataset not in list_datasets(list_volume(UPLOADS)):
+            return redirect(url_for("index", msg=f"Dataset not found: {dataset}", err="1", job=job_key))
+        # one folder per run, so runs do not overwrite each other
+        output = f"{job_key}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+        parameters = ["--input", f"{UPLOADS}/{dataset}", "--output", f"{RESULTS}/{output}"]
     try:
         waiter = w.jobs.submit(
             run_name=f"web-ui-{job_key}",
             tasks=[
                 jobs.SubmitTask(
                     task_key="spark_task",
-                    spark_python_task=jobs.SparkPythonTask(python_file=job_meta["path"]),
+                    spark_python_task=jobs.SparkPythonTask(
+                        python_file=job_meta["path"], parameters=parameters
+                    ),
                     environment_key="default",
                 )
             ],
@@ -595,18 +649,22 @@ def run_job():
             "run_id": run_id,
             "job_key": job_key,
             "job_label": job_meta["label"],
+            "dataset": dataset,
+            "output": output,
             "status": "queued",
             "start_time": start_ts,
             "end_time": None,
             "error_message": None,
         }
         upsert_history_record(record)
-        return redirect(url_for("index", msg=f"Submitted {job_meta['label']} (Run ID: {run_id}).", run_id=run_id, job=job_key))
+        return redirect(url_for("index", msg=f"Submitted {job_meta['label']} (Run ID: {run_id}).", run_id=run_id, job=job_key, dataset=dataset))
     except Exception as error:
         fail_record = {
             "run_id": f"err-{int(datetime.now(timezone.utc).timestamp())}",
             "job_key": job_key,
             "job_label": job_meta["label"],
+            "dataset": dataset,
+            "output": output,
             "status": "failed",
             "start_time": start_ts,
             "end_time": now_utc(),

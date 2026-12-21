@@ -1,7 +1,8 @@
-"""Runs on Databricks. Times two Spark tasks at parallelism 1, 2, 4, 8, three times each.
+"""Runs on Databricks. Times three Spark tasks at parallelism 1, 2, 4, 8, three times each.
 
 The tasks are Person 2's own functions, imported from spark_project/spark/:
   kmeans_task(df)    in kmeans_job.py    (RFM customer segmentation, ends with fit)
+  monthly_sales_task(df)  in monthly_sales_job.py  (aggregation over all rows)
   fpgrowth_task(df)  in fpgrowth_job.py  (market-basket rules, ends with fit)
 
 Databricks Free Edition is serverless, so the worker count cannot be set directly.
@@ -19,6 +20,7 @@ SPARK_CODE = "/Workspace/Users/mahmoud20820055@gmail.com/spark_project/spark"
 sys.path.append(SPARK_CODE)
 from fpgrowth_job import fpgrowth_task  # noqa: E402
 from kmeans_job import kmeans_task  # noqa: E402
+from monthly_sales_job import monthly_sales_task  # noqa: E402
 
 SCHEMA = "workspace.spark_project"
 OUTPUT_TABLE = f"{SCHEMA}.perf_timings"
@@ -59,7 +61,11 @@ def run_fpgrowth(df):
     model.freqItemsets.count()  # make sure the itemsets are really computed
 
 
-TASKS = {"kmeans": run_kmeans, "fpgrowth": run_fpgrowth}
+def run_monthly_sales(df):
+    monthly_sales_task(df).collect()
+
+
+TASKS = {"kmeans": run_kmeans, "fpgrowth": run_fpgrowth, "monthly_sales": run_monthly_sales}
 
 try_conf("spark.sql.files.maxPartitionBytes", str(4 * 1024**3))
 try_conf("spark.sql.adaptive.enabled", "false")
