@@ -20,7 +20,7 @@ A cloud web app that takes a dataset from the user, runs Spark jobs on it, and s
 | `infra/` | Scripts that set up storage, permissions and the app, and deploy it | Person 1 |
 | `perf/` | Performance evaluation: benchmark job, analysis, results | Person 1 |
 | `spark/` | Data preparation and analytics / ML jobs | Person 2 |
-| `app/` | Web UI (currently a placeholder that proves deployment works) | Person 3 |
+| `app/` | Web UI: upload, run jobs, monitoring, job history, results and download | Person 3 |
 | `docs/` | Technical notes | All |
 
 ## Storage paths
@@ -33,6 +33,6 @@ A cloud web app that takes a dataset from the user, runs Spark jobs on it, and s
 1. Install the Databricks CLI: `winget install Databricks.DatabricksCLI`
 2. Log in: `databricks auth login --host https://dbc-ac8329d1-bdad.cloud.databricks.com`
 3. Deploy the app after changing `app/`: `.\infra\deploy_app.ps1`
-4. Run the performance evaluation: `.\perf\run_benchmark.ps1 -Source <table> -Fraction 1.0 -Label final`
+4. Run the performance evaluation: `.\perf\run_benchmark.ps1 -Label final` (add `-Scale 10` for the 10x dataset)
 
 Infrastructure details: [docs/PERSON1_INFRA.md](docs/PERSON1_INFRA.md)
