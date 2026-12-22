@@ -49,13 +49,18 @@ def kmeans_task(df, k=4, seed=42):
         .groupBy("Customer_ID")
         .agg(F.max("InvoiceDate").alias("last_purchase"),
              F.countDistinct("Invoice").alias("frequency"),
-             F.round(F.sum("amount"), 2).alias("monetary")))
+             F.sum("amount").alias("monetary")))
     max_date = rfm.agg(F.max("last_purchase")).first()[0]
     rfm = rfm.withColumn("recency",
                          F.datediff(F.lit(max_date), F.col("last_purchase")))
-    # The initial centers depend on row order and partitioning, so fix both:
-    # the same data then gives the same clusters for any input format.
-    rfm = rfm.repartition(1).sortWithinPartitions("Customer_ID")
+
+    # Make the input of K-Means identical for any input file (CSV, JSON, parquet):
+    # round the sums (float addition order depends on partitioning), then put all
+    # rows in ONE partition sorted by Customer_ID, so the initial centers do not
+    # depend on how the file was split.
+    rfm = (rfm.withColumn("monetary", F.round("monetary", 2))
+              .repartition(1)
+              .sortWithinPartitions("Customer_ID"))
 
     data = VectorAssembler(inputCols=["recency", "frequency", "monetary"],
                            outputCol="raw").transform(rfm)
