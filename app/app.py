@@ -305,6 +305,12 @@ HISTORY_TEMPLATE = """
   <meta charset="utf-8">
   <title>Job History &mdash; Cloud Spark Processing Service</title>
   """ + BASE_STYLE + """
+  <style>
+    /* the table is wider than the normal page: let the page grow with it */
+    body { max-width: none; width: max-content; }
+    th, td { white-space: nowrap; }
+    td:last-child { white-space: normal; max-width: 320px; }
+  </style>
 </head>
 <body>
   <h1>Job History</h1>
