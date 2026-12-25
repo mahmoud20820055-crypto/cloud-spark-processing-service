@@ -11,6 +11,7 @@ A cloud web app that takes a dataset from the user, runs Spark jobs on it, and s
 | Spark | Databricks Free Edition, serverless compute (environment version 4) |
 | Storage | Unity Catalog volumes, backed by Amazon S3 (us-east-2) |
 | Web app | Databricks Apps: https://spark-service-7474655524259377.aws.databricksapps.com |
+| Read-only preview | https://mahmoud20820055-crypto.github.io/cloud-spark-processing-service/ (no sign-in) |
 | Workspace | https://dbc-ac8329d1-bdad.cloud.databricks.com |
 
 ## Repository layout
